@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -160,6 +163,79 @@ class ContextRegistryTests {
         assertThat(this.registry.removeContextAccessor(accessor2)).isTrue();
 
         assertThat(this.registry.getContextAccessors()).containsExactly(accessor1);
+    }
+
+    @Test
+    void should_reject_conflicting_context_accessors_registered_concurrently() throws InterruptedException {
+        AtomicInteger succeeded = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+        CountDownLatch ready = new CountDownLatch(1);
+
+        Thread t1 = new Thread(() -> {
+            ready.countDown();
+            try {
+                this.registry.registerContextAccessor(new TestContextAccessor());
+                succeeded.incrementAndGet();
+            }
+            catch (IllegalArgumentException ex) {
+                rejected.incrementAndGet();
+            }
+        });
+        t1.start();
+        ready.await();
+        try {
+            this.registry.registerContextAccessor(new TestContextAccessor());
+            succeeded.incrementAndGet();
+        }
+        catch (IllegalArgumentException ex) {
+            rejected.incrementAndGet();
+        }
+        t1.join();
+
+        assertThat(succeeded.get()).isEqualTo(1);
+        assertThat(rejected.get()).isEqualTo(1);
+        assertThat(this.registry.getContextAccessors()).hasSize(1);
+    }
+
+    @Test
+    void should_not_register_duplicate_thread_local_accessors_for_same_key_concurrently() throws InterruptedException {
+        CountDownLatch ready = new CountDownLatch(1);
+        TestThreadLocalAccessor accessor1 = new TestThreadLocalAccessor("foo", new ThreadLocal<>());
+        TestThreadLocalAccessor accessor2 = new TestThreadLocalAccessor("foo", new ThreadLocal<>());
+
+        Thread t1 = new Thread(() -> {
+            ready.countDown();
+            this.registry.registerThreadLocalAccessor(accessor1);
+        });
+        t1.start();
+        ready.await();
+        this.registry.registerThreadLocalAccessor(accessor2);
+        t1.join();
+
+        assertThat(this.registry.getThreadLocalAccessors()).hasSize(1);
+    }
+
+    @Test
+    void should_not_drop_thread_local_accessor_during_concurrent_replacement() throws InterruptedException {
+        TestThreadLocalAccessor accessor1 = new TestThreadLocalAccessor("foo", new ThreadLocal<>());
+        TestThreadLocalAccessor accessor2 = new TestThreadLocalAccessor("foo", new ThreadLocal<>());
+        this.registry.registerThreadLocalAccessor(accessor1);
+
+        AtomicReference<Boolean> seen = new AtomicReference<>(true);
+        CountDownLatch ready = new CountDownLatch(1);
+
+        Thread reader = new Thread(() -> {
+            ready.countDown();
+            boolean present = this.registry.getThreadLocalAccessors().stream().anyMatch(a -> "foo".equals(a.key()));
+            seen.set(present);
+        });
+        reader.start();
+        ready.await();
+        this.registry.registerThreadLocalAccessor(accessor2);
+        reader.join();
+
+        assertThat(seen.get()).as("Accessor for key 'foo' must remain visible during replacement").isTrue();
+        assertThat(this.registry.getThreadLocalAccessors()).containsExactly(accessor2);
     }
 
     @SuppressWarnings({ "rawtypes", "unchecked" })

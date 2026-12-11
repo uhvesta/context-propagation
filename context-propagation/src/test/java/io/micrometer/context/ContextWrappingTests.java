@@ -81,11 +81,16 @@ class ContextWrappingTests {
     void should_instrument_executor() throws InterruptedException, TimeoutException {
         StringThreadLocalHolder.setValue("hello");
         AtomicReference<@Nullable String> valueInNewThread = new AtomicReference<>();
-        Executor executor = command -> new Thread(command).start();
-        runInNewThread(executor, valueInNewThread);
+        AtomicReference<@Nullable Thread> lastThread = new AtomicReference<>();
+        Executor executor = command -> {
+            Thread thread = new Thread(command);
+            lastThread.set(thread);
+            thread.start();
+        };
+        runInNewThread(executor, valueInNewThread, lastThread);
         then(valueInNewThread.get()).as("By default thread local information should not be propagated").isNull();
 
-        runInNewThread(defaultSnapshotFactory.captureAll().wrapExecutor(executor), valueInNewThread);
+        runInNewThread(defaultSnapshotFactory.captureAll().wrapExecutor(executor), valueInNewThread, lastThread);
 
         then(valueInNewThread.get()).as("With context container the thread local information should be propagated")
             .isEqualTo("hello");
@@ -108,7 +113,7 @@ class ContextWrappingTests {
                         .isEqualTo("hello"));
         }
         finally {
-            executorService.shutdown();
+            shutdownAndAwaitTermination(executorService);
         }
     }
 
@@ -131,7 +136,7 @@ class ContextWrappingTests {
                         .isEqualTo("hello"));
         }
         finally {
-            executorService.shutdown();
+            shutdownAndAwaitTermination(executorService);
         }
     }
 
@@ -167,7 +172,7 @@ class ContextWrappingTests {
                         .isEqualTo("hello from map"));
         }
         finally {
-            executorService.shutdown();
+            shutdownAndAwaitTermination(executorService);
         }
 
     }
@@ -178,24 +183,36 @@ class ContextWrappingTests {
         thread.start();
 
         throwIfTimesOut(latch);
+        thread.join(TimeUnit.SECONDS.toMillis(5));
     }
 
     private void runInNewThread(Callable<?> callable)
             throws InterruptedException, ExecutionException, TimeoutException {
         ExecutorService service = Executors.newSingleThreadExecutor();
         try {
-            service.submit(callable).get(5, TimeUnit.MILLISECONDS);
+            service.submit(callable).get(5, TimeUnit.SECONDS);
         }
         finally {
-            service.shutdown();
+            shutdownAndAwaitTermination(service);
         }
     }
 
-    private void runInNewThread(Executor executor, AtomicReference<@Nullable String> valueInNewThread)
-            throws InterruptedException, TimeoutException {
+    private void runInNewThread(Executor executor, AtomicReference<@Nullable String> valueInNewThread,
+            AtomicReference<@Nullable Thread> lastThread) throws InterruptedException, TimeoutException {
         CountDownLatch latch = new CountDownLatch(1);
         executor.execute(countDownWhenDone(runnable(valueInNewThread), latch));
         throwIfTimesOut(latch);
+        Thread thread = lastThread.get();
+        if (thread != null) {
+            thread.join(TimeUnit.SECONDS.toMillis(5));
+        }
+    }
+
+    private void shutdownAndAwaitTermination(ExecutorService service) throws InterruptedException {
+        service.shutdown();
+        if (!service.awaitTermination(5, TimeUnit.SECONDS)) {
+            service.shutdownNow();
+        }
     }
 
     private Runnable countDownWhenDone(Runnable runnable, CountDownLatch latch) {
@@ -206,7 +223,7 @@ class ContextWrappingTests {
     }
 
     private void throwIfTimesOut(CountDownLatch latch) throws InterruptedException, TimeoutException {
-        if (!latch.await(5, TimeUnit.MILLISECONDS)) {
+        if (!latch.await(5, TimeUnit.SECONDS)) {
             throw new TimeoutException("Waiting for executed task timed out");
         }
     }
@@ -224,25 +241,25 @@ class ContextWrappingTests {
         throwIfTimesOut(latch);
         assertion.accept(valueInNewThread);
 
-        executor.submit(runnable(valueInNewThread)).get(5, TimeUnit.MILLISECONDS);
+        executor.submit(runnable(valueInNewThread)).get(5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
 
-        executor.submit(callable(valueInNewThread)).get(5, TimeUnit.MILLISECONDS);
+        executor.submit(callable(valueInNewThread)).get(5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
 
-        executor.submit(runnable(valueInNewThread), "foo").get(5, TimeUnit.MILLISECONDS);
+        executor.submit(runnable(valueInNewThread), "foo").get(5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
 
         executor.invokeAll(Collections.singletonList(callable(valueInNewThread)));
         assertion.accept(valueInNewThread);
 
-        executor.invokeAll(Collections.singletonList(callable(valueInNewThread)), 5, TimeUnit.MILLISECONDS);
+        executor.invokeAll(Collections.singletonList(callable(valueInNewThread)), 5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
 
         executor.invokeAny(Collections.singletonList(callable(valueInNewThread)));
         assertion.accept(valueInNewThread);
 
-        executor.invokeAny(Collections.singletonList(callable(valueInNewThread)), 5, TimeUnit.MILLISECONDS);
+        executor.invokeAny(Collections.singletonList(callable(valueInNewThread)), 5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
     }
 
@@ -251,10 +268,10 @@ class ContextWrappingTests {
             throws InterruptedException, ExecutionException, TimeoutException {
         runInNewThread((ExecutorService) executor, valueInNewThread, assertion);
 
-        executor.schedule(runnable(valueInNewThread), 0, TimeUnit.MILLISECONDS).get(5, TimeUnit.MILLISECONDS);
+        executor.schedule(runnable(valueInNewThread), 0, TimeUnit.MILLISECONDS).get(5, TimeUnit.SECONDS);
         assertion.accept(valueInNewThread);
 
-        executor.schedule(callable(valueInNewThread), 0, TimeUnit.MILLISECONDS).get(5, TimeUnit.MILLISECONDS);
+        executor.schedule(callable(valueInNewThread), 0, TimeUnit.MILLISECONDS).get(5, TimeUnit.SECONDS);
         ;
         assertion.accept(valueInNewThread);
 

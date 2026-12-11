@@ -455,4 +455,35 @@ class DefaultContextSnapshotTests {
 
     }
 
+    @Test
+    void should_not_fail_when_thread_local_accessor_removed_concurrently_during_set_and_close()
+            throws InterruptedException {
+        ThreadLocal<String> fooThreadLocal = new ThreadLocal<>();
+        ThreadLocal<String> barThreadLocal = new ThreadLocal<>();
+        TestThreadLocalAccessor fooAccessor = new TestThreadLocalAccessor("foo", fooThreadLocal);
+        TestThreadLocalAccessor barAccessor = new TestThreadLocalAccessor("bar", barThreadLocal);
+        this.registry.registerThreadLocalAccessor(fooAccessor).registerThreadLocalAccessor(barAccessor);
+
+        ContextSnapshotFactory snapshotFactory = ContextSnapshotFactory.builder()
+            .contextRegistry(this.registry)
+            .build();
+        fooThreadLocal.set("foo_val");
+        barThreadLocal.set("bar_val");
+        ContextSnapshot snapshot = snapshotFactory.captureAll();
+        fooThreadLocal.remove();
+        barThreadLocal.remove();
+
+        Thread remover = new Thread(() -> this.registry.removeThreadLocalAccessor("bar"));
+        remover.start();
+        try (Scope scope = snapshot.setThreadLocals()) {
+            assertThat(fooThreadLocal.get()).isEqualTo("foo_val");
+        }
+        finally {
+            remover.join();
+            fooThreadLocal.remove();
+            barThreadLocal.remove();
+        }
+        assertThat(fooThreadLocal.get()).isNull();
+    }
+
 }

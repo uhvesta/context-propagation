@@ -46,6 +46,10 @@ public class ContextRegistry {
 
     private final List<ThreadLocalAccessor<?>> threadLocalAccessors = new CopyOnWriteArrayList<>();
 
+    private final Object contextAccessorsLock = new Object();
+
+    private final Object threadLocalAccessorsLock = new Object();
+
     private final List<ContextAccessor<?, ?>> readOnlyContextAccessors = Collections
         .unmodifiableList(this.contextAccessors);
 
@@ -58,25 +62,27 @@ public class ContextRegistry {
      * thrown.
      */
     public ContextRegistry registerContextAccessor(ContextAccessor<?, ?> accessor) {
-        for (ContextAccessor<?, ?> existing : this.contextAccessors) {
-            if (existing.readableType().isAssignableFrom(accessor.readableType())
-                    || accessor.readableType().isAssignableFrom(existing.readableType())) {
-                throw new IllegalArgumentException(
-                        "Found an already registered accessor (" + existing.getClass().getCanonicalName() + ") reading "
-                                + existing.readableType().getCanonicalName() + " when trying to add accessor ("
-                                + accessor.getClass().getCanonicalName() + ") reading "
-                                + accessor.readableType().getCanonicalName());
+        synchronized (this.contextAccessorsLock) {
+            for (ContextAccessor<?, ?> existing : this.contextAccessors) {
+                if (existing.readableType().isAssignableFrom(accessor.readableType())
+                        || accessor.readableType().isAssignableFrom(existing.readableType())) {
+                    throw new IllegalArgumentException(
+                            "Found an already registered accessor (" + existing.getClass().getCanonicalName()
+                                    + ") reading " + existing.readableType().getCanonicalName()
+                                    + " when trying to add accessor (" + accessor.getClass().getCanonicalName()
+                                    + ") reading " + accessor.readableType().getCanonicalName());
+                }
+                if (existing.writeableType().isAssignableFrom(accessor.writeableType())
+                        || accessor.writeableType().isAssignableFrom(existing.writeableType())) {
+                    throw new IllegalArgumentException(
+                            "Found an already registered accessor (" + existing.getClass().getCanonicalName()
+                                    + ") writing " + existing.writeableType().getCanonicalName()
+                                    + " when trying to add accessor (" + accessor.getClass().getCanonicalName()
+                                    + ") writing " + accessor.writeableType().getCanonicalName());
+                }
             }
-            if (existing.writeableType().isAssignableFrom(accessor.writeableType())
-                    || accessor.writeableType().isAssignableFrom(existing.writeableType())) {
-                throw new IllegalArgumentException(
-                        "Found an already registered accessor (" + existing.getClass().getCanonicalName() + ") writing "
-                                + existing.writeableType().getCanonicalName() + " when trying to add accessor ("
-                                + accessor.getClass().getCanonicalName() + ") writing "
-                                + accessor.writeableType().getCanonicalName());
-            }
+            this.contextAccessors.add(accessor);
         }
-        this.contextAccessors.add(accessor);
         return this;
     }
 
@@ -136,13 +142,15 @@ public class ContextRegistry {
      * @return the same registry instance
      */
     public ContextRegistry registerThreadLocalAccessor(ThreadLocalAccessor<?> accessor) {
-        for (ThreadLocalAccessor<?> existing : this.threadLocalAccessors) {
-            if (existing.key().equals(accessor.key())) {
-                this.threadLocalAccessors.remove(existing);
-                break;
+        synchronized (this.threadLocalAccessorsLock) {
+            for (int i = 0; i < this.threadLocalAccessors.size(); i++) {
+                if (this.threadLocalAccessors.get(i).key().equals(accessor.key())) {
+                    this.threadLocalAccessors.set(i, accessor);
+                    return this;
+                }
             }
+            this.threadLocalAccessors.add(accessor);
         }
-        this.threadLocalAccessors.add(accessor);
         return this;
     }
 
@@ -162,12 +170,14 @@ public class ContextRegistry {
      * @since 1.1.4
      */
     public boolean removeThreadLocalAccessor(Object key) {
-        for (ThreadLocalAccessor<?> existing : this.threadLocalAccessors) {
-            if (existing.key().equals(key)) {
-                return this.threadLocalAccessors.remove(existing);
+        synchronized (this.threadLocalAccessorsLock) {
+            for (ThreadLocalAccessor<?> existing : this.threadLocalAccessors) {
+                if (existing.key().equals(key)) {
+                    return this.threadLocalAccessors.remove(existing);
+                }
             }
+            return false;
         }
-        return false;
     }
 
     /**
@@ -176,7 +186,9 @@ public class ContextRegistry {
      * @return {@code true} when accessor got successfully removed
      */
     public boolean removeContextAccessor(ContextAccessor<?, ?> accessorToRemove) {
-        return this.contextAccessors.remove(accessorToRemove);
+        synchronized (this.contextAccessorsLock) {
+            return this.contextAccessors.remove(accessorToRemove);
+        }
     }
 
     /**
