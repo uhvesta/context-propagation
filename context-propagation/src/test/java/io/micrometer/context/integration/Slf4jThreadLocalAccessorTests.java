@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import io.micrometer.context.ContextRegistry;
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
@@ -31,39 +33,49 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class Slf4jThreadLocalAccessorTests {
 
+    @BeforeEach
+    @AfterEach
+    void clearMdc() {
+        MDC.clear();
+    }
+
     @Test
     void shouldCopyEntireMdcContentsToNewThread() throws InterruptedException {
         ContextRegistry registry = new ContextRegistry().registerThreadLocalAccessor(new Slf4jThreadLocalAccessor());
 
         ExecutorService executorService = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<String> value1InOtherThread = new AtomicReference<>();
+            AtomicReference<String> value2InOtherThread = new AtomicReference<>();
 
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<String> value1InOtherThread = new AtomicReference<>();
-        AtomicReference<String> value2InOtherThread = new AtomicReference<>();
+            MDC.put("key1", "value1");
+            MDC.put("key2", "value2");
 
-        MDC.put("key1", "value1");
-        MDC.put("key2", "value2");
+            ContextSnapshot snapshot = ContextSnapshotFactory.builder()
+                .contextRegistry(registry)
+                .clearMissing(true)
+                .build()
+                .captureAll();
 
-        ContextSnapshot snapshot = ContextSnapshotFactory.builder()
-            .contextRegistry(registry)
-            .clearMissing(true)
-            .build()
-            .captureAll();
+            executorService.submit(() -> {
+                try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
+                    value1InOtherThread.set(MDC.get("key1"));
+                    value2InOtherThread.set(MDC.get("key2"));
+                }
+                finally {
+                    latch.countDown();
+                }
+            });
 
-        executorService.submit(() -> {
-            try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
-                value1InOtherThread.set(MDC.get("key1"));
-                value2InOtherThread.set(MDC.get("key2"));
-            }
-            latch.countDown();
-        });
+            awaitLatch(latch);
 
-        latch.await(100, TimeUnit.MILLISECONDS);
-
-        assertThat(value1InOtherThread.get()).isEqualTo("value1");
-        assertThat(value2InOtherThread.get()).isEqualTo("value2");
-
-        executorService.shutdown();
+            assertThat(value1InOtherThread.get()).isEqualTo("value1");
+            assertThat(value2InOtherThread.get()).isEqualTo("value2");
+        }
+        finally {
+            shutdownAndAwaitTermination(executorService);
+        }
     }
 
     @Test
@@ -72,38 +84,42 @@ class Slf4jThreadLocalAccessorTests {
             .registerThreadLocalAccessor(new Slf4jThreadLocalAccessor("key1", "key2"));
 
         ExecutorService executorService = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<String> value1InOtherThread = new AtomicReference<>();
+            AtomicReference<String> value2InOtherThread = new AtomicReference<>();
+            AtomicReference<String> value3InOtherThread = new AtomicReference<>();
 
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<String> value1InOtherThread = new AtomicReference<>();
-        AtomicReference<String> value2InOtherThread = new AtomicReference<>();
-        AtomicReference<String> value3InOtherThread = new AtomicReference<>();
+            MDC.put("key1", "value1");
+            MDC.put("key2", "value2");
+            MDC.put("key3", "value3");
 
-        MDC.put("key1", "value1");
-        MDC.put("key2", "value2");
-        MDC.put("key3", "value3");
+            ContextSnapshot snapshot = ContextSnapshotFactory.builder()
+                .contextRegistry(registry)
+                .clearMissing(true)
+                .build()
+                .captureAll();
 
-        ContextSnapshot snapshot = ContextSnapshotFactory.builder()
-            .contextRegistry(registry)
-            .clearMissing(true)
-            .build()
-            .captureAll();
+            executorService.submit(() -> {
+                try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
+                    value1InOtherThread.set(MDC.get("key1"));
+                    value2InOtherThread.set(MDC.get("key2"));
+                    value3InOtherThread.set(MDC.get("key3"));
+                }
+                finally {
+                    latch.countDown();
+                }
+            });
 
-        executorService.submit(() -> {
-            try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
-                value1InOtherThread.set(MDC.get("key1"));
-                value2InOtherThread.set(MDC.get("key2"));
-                value3InOtherThread.set(MDC.get("key3"));
-            }
-            latch.countDown();
-        });
+            awaitLatch(latch);
 
-        latch.await(100, TimeUnit.MILLISECONDS);
-
-        assertThat(value1InOtherThread.get()).isEqualTo("value1");
-        assertThat(value2InOtherThread.get()).isEqualTo("value2");
-        assertThat(value3InOtherThread.get()).isNull();
-
-        executorService.shutdown();
+            assertThat(value1InOtherThread.get()).isEqualTo("value1");
+            assertThat(value2InOtherThread.get()).isEqualTo("value2");
+            assertThat(value3InOtherThread.get()).isNull();
+        }
+        finally {
+            shutdownAndAwaitTermination(executorService);
+        }
     }
 
     @Test
@@ -112,61 +128,79 @@ class Slf4jThreadLocalAccessorTests {
             .registerThreadLocalAccessor(new Slf4jThreadLocalAccessor("key1", "key2"));
 
         ExecutorService executorService = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<String> value1InOtherThread = new AtomicReference<>();
+            AtomicReference<String> value2InOtherThread = new AtomicReference<>();
+            AtomicReference<String> value3InOtherThread = new AtomicReference<>();
 
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<String> value1InOtherThread = new AtomicReference<>();
-        AtomicReference<String> value2InOtherThread = new AtomicReference<>();
-        AtomicReference<String> value3InOtherThread = new AtomicReference<>();
+            MDC.put("key1", "value1_1");
+            MDC.put("key3", "value3_1");
 
-        MDC.put("key1", "value1_1");
-        MDC.put("key3", "value3_1");
+            ContextSnapshot snapshot = ContextSnapshotFactory.builder()
+                .contextRegistry(registry)
+                .clearMissing(true)
+                .build()
+                .captureAll();
 
-        ContextSnapshot snapshot = ContextSnapshotFactory.builder()
-            .contextRegistry(registry)
-            .clearMissing(true)
-            .build()
-            .captureAll();
+            executorService.submit(() -> {
+                try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
+                    value1InOtherThread.set(MDC.get("key1"));
+                    value2InOtherThread.set(MDC.get("key2"));
+                    value3InOtherThread.set(MDC.get("key3"));
+                }
+                finally {
+                    latch.countDown();
+                }
+            });
 
-        executorService.submit(() -> {
-            try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
-                value1InOtherThread.set(MDC.get("key1"));
-                value2InOtherThread.set(MDC.get("key2"));
-                value3InOtherThread.set(MDC.get("key3"));
-            }
-            latch.countDown();
-        });
+            awaitLatch(latch);
 
-        latch.await(100, TimeUnit.MILLISECONDS);
+            assertThat(value1InOtherThread.get()).isEqualTo("value1_1");
+            assertThat(value2InOtherThread.get()).isNull();
+            assertThat(value3InOtherThread.get()).isNull();
 
-        assertThat(value1InOtherThread.get()).isEqualTo("value1_1");
-        assertThat(value2InOtherThread.get()).isNull();
-        assertThat(value3InOtherThread.get()).isNull();
+            CountDownLatch latch2 = new CountDownLatch(1);
 
-        CountDownLatch latch2 = new CountDownLatch(1);
+            MDC.remove("key1");
+            MDC.put("key2", "value2_2");
 
-        MDC.remove("key1");
-        MDC.put("key2", "value2_2");
+            ContextSnapshot snapshot2 = ContextSnapshotFactory.builder()
+                .contextRegistry(registry)
+                .clearMissing(true)
+                .build()
+                .captureAll();
+            executorService.submit(() -> {
+                try (ContextSnapshot.Scope scope = snapshot2.setThreadLocals()) {
+                    value1InOtherThread.set(MDC.get("key1"));
+                    value2InOtherThread.set(MDC.get("key2"));
+                    value3InOtherThread.set(MDC.get("key3"));
+                }
+                finally {
+                    latch2.countDown();
+                }
+            });
 
-        ContextSnapshot snapshot2 = ContextSnapshotFactory.builder()
-            .contextRegistry(registry)
-            .clearMissing(true)
-            .build()
-            .captureAll();
-        executorService.submit(() -> {
-            try (ContextSnapshot.Scope scope = snapshot2.setThreadLocals()) {
-                value1InOtherThread.set(MDC.get("key1"));
-                value2InOtherThread.set(MDC.get("key2"));
-                value3InOtherThread.set(MDC.get("key3"));
-            }
-            latch2.countDown();
-        });
+            awaitLatch(latch2);
 
-        latch2.await(100, TimeUnit.MILLISECONDS);
+            assertThat(value1InOtherThread.get()).isNull();
+            assertThat(value2InOtherThread.get()).isEqualTo("value2_2");
+            assertThat(value3InOtherThread.get()).isNull();
+        }
+        finally {
+            shutdownAndAwaitTermination(executorService);
+        }
+    }
 
-        assertThat(value1InOtherThread.get()).isNull();
-        assertThat(value2InOtherThread.get()).isEqualTo("value2_2");
-        assertThat(value3InOtherThread.get()).isNull();
+    private static void awaitLatch(CountDownLatch latch) throws InterruptedException {
+        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    private static void shutdownAndAwaitTermination(ExecutorService executorService) throws InterruptedException {
         executorService.shutdown();
+        if (!executorService.awaitTermination(5, TimeUnit.SECONDS)) {
+            executorService.shutdownNow();
+        }
     }
 
 }
